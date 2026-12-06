@@ -1,0 +1,45 @@
+name: pista-municipal
+services:
+  backend:
+    build: ./backend
+    environment:
+      PISTA_JWT_SECRET: ${PISTA_JWT_SECRET:?Define PISTA_JWT_SECRET en .env}
+      PISTA_ADMIN_EMAIL: ${PISTA_ADMIN_EMAIL:-}
+      PISTA_ADMIN_PASSWORD: ${PISTA_ADMIN_PASSWORD:-}
+      PISTA_MUNICIPIO: ${PISTA_MUNICIPIO:-Villa del Prado Nuevo}
+      PISTA_UBICACION: ${PISTA_UBICACION:-Polideportivo Municipal · Calle del Deporte, 1}
+      PISTA_ZONA: ${PISTA_ZONA:-Europe/Madrid}
+      PISTA_NORMA_USO: ${PISTA_NORMA_USO:-Usa calzado deportivo y respeta el horario de tu reserva.}
+      PISTA_NORMA_LIMPIEZA: ${PISTA_NORMA_LIMPIEZA:-Deja la pista limpia al terminar.}
+      PISTA_ANTELACION: ${PISTA_ANTELACION:-14}
+      PISTA_CANCELACION: ${PISTA_CANCELACION:-4}
+      PISTA_CORREO_REMITENTE: ${PISTA_CORREO_REMITENTE:-}
+      PISTA_URL_PUBLICA: ${PISTA_URL_PUBLICA:-}
+      SPRING_MAIL_HOST: ${SPRING_MAIL_HOST:-}
+      SPRING_MAIL_PORT: ${SPRING_MAIL_PORT:-587}
+      SPRING_MAIL_USERNAME: ${SPRING_MAIL_USERNAME:-}
+      SPRING_MAIL_PASSWORD: ${SPRING_MAIL_PASSWORD:-}
+      SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH: "${SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH:-true}"
+      SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE: "${SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE:-true}"
+      PISTA_DB_URL: jdbc:h2:file:/datos/pista-municipal
+      PISTA_DB_USER: ${PISTA_DB_USER:-sa}
+      PISTA_DB_PASSWORD: ${PISTA_DB_PASSWORD:-}
+    volumes:
+      - datos:/datos
+    ports:
+      - "127.0.0.1:${PISTA_API_PORT:-8191}:8191"
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        REACT_APP_ENTIDAD_TITULAR: ${REACT_APP_ENTIDAD_TITULAR:-}
+        REACT_APP_AVISO_LEGAL_URL: ${REACT_APP_AVISO_LEGAL_URL:-}
+        REACT_APP_PRIVACIDAD_URL: ${REACT_APP_PRIVACIDAD_URL:-}
+        REACT_APP_ACCESIBILIDAD_URL: ${REACT_APP_ACCESIBILIDAD_URL:-}
+    depends_on:
+      - backend
+    ports:
+      - "127.0.0.1:${PISTA_WEB_PORT:-3191}:80"
+
+volumes:
+  datos:

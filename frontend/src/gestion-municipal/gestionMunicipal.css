@@ -1,0 +1,42 @@
+.panel-nav { border-bottom: 1px solid var(--borde); margin-bottom: 16px; }
+.panel-nav button { border-color: transparent; background: transparent; border-radius: 0; }
+.panel-nav button[aria-current] { border-bottom: 3px solid var(--verde-accion); background: #edf1fc; }
+.agenda-layout {
+  display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+  align-items: start; gap: var(--espacio);
+}
+.agenda-layout .slots { grid-template-columns: repeat(auto-fit, minmax(105px, 1fr)); gap: 6px; }
+.agenda-layout .slot { min-height: 53px; }
+.agenda-layout .slot strong { font-size: .85rem; }
+.reservas-admin { list-style: none; padding: 0; margin: 8px 0 0; }
+.reservas-admin li { padding: 10px 0; border-top: 1px solid var(--borde); overflow-wrap: anywhere; }
+.reserva-datos { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 10px; }
+.reserva-datos strong { white-space: nowrap; }
+.reserva-titular { flex: 1 1 150px; }
+.estado-reserva { padding: 2px 6px; background: #edf1fc; color: var(--reserva-marino); border-radius: 4px; font-size: .82rem; }
+.estado-reserva.cancelada { color: #6a453f; background: #f7eeea; }
+.cancelacion summary { cursor: pointer; min-height: 44px; padding-block: 9px; color: var(--verde-accion); font-weight: 650; }
+.cancelacion form { margin-top: 3px; }
+.bloqueos-activos, .bloqueo-form { margin-block: 0 var(--espacio); }
+.bloqueos-activos { margin-top: var(--espacio); }
+.block-fields { max-width: none; margin-top: 12px; grid-template-columns: 1fr 1fr 1.35fr; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; grid-column: 1 / -1; }
+.block-summary { display: flex; flex-wrap: wrap; gap: 8px 24px; }
+.block-summary dt { font-size: .9rem; color: var(--secundario); }
+.block-summary dd { margin: 0; font-weight: 650; overflow-wrap: anywhere; }
+.conflicto-bloqueo { overflow-wrap: anywhere; }
+.conflicto-bloqueo ul { padding-left: 20px; }
+.schedule { display: flex; flex-wrap: wrap; max-width: none; padding-block: 9px; align-items: end; border-bottom: 1px solid var(--borde); }
+.schedule strong { min-width: 90px; align-self: center; }
+.check { display: flex; align-items: center; align-self: center; min-height: 44px; }
+@media (max-width: 840px) {
+  .agenda-layout { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 650px) {
+  .block-fields { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 500px) {
+  .agenda-layout .slots { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .agenda-layout .slot strong { font-size: 1rem; }
+}
+

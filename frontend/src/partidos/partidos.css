@@ -1,0 +1,58 @@
+.partidos-lista {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+  align-items: start;
+  gap: 20px;
+}
+.ficha-partido { width: 100%; max-width: 520px; }
+.ficha-partido header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 12px; }
+.ficha-partido header span { font-size: .9rem; font-weight: 650; }
+.ficha-partido > p { margin-block: 4px 15px; }
+.pista-plazas {
+  --linea-pista: #e4f6ff;
+  position: relative;
+  isolation: isolate;
+  border: 6px solid #243b55;
+  border-radius: var(--reserva-radio-control);
+  background: #135c87;
+  color: white;
+  padding-inline: 12px;
+  box-shadow: inset 0 0 0 2px var(--linea-pista);
+}
+.mitad-pista { position: relative; padding: 18px 4px; }
+.mitad-pista::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 34% -12px 0;
+  border-block-start: 2px solid var(--linea-pista);
+  background: linear-gradient(var(--linea-pista), var(--linea-pista)) center / 2px 100% no-repeat;
+  pointer-events: none;
+}
+.mitad-pista + .mitad-pista {
+  border-block-start: 5px solid #eff8ff;
+  box-shadow: 0 -3px 0 #162d49;
+}
+.mitad-pista + .mitad-pista::before {
+  inset-block: 0 34%;
+  border-block-start: 0;
+  border-block-end: 2px solid var(--linea-pista);
+}
+.lado-pista { display: block; text-align: center; font-size: .82rem; font-weight: 650; margin-bottom: 5px; }
+.pareja-pista { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.plaza {
+  min-height: 64px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  text-align: center; overflow-wrap: anywhere; padding: 6px; border-radius: var(--reserva-radio-control);
+}
+.plaza small { font-size: .78rem; }
+.plaza.ocupada { background: var(--reserva-marino); border: 1px solid #a9d8f3; }
+.plaza.libre { border: 1px solid var(--reserva-lima); }
+.plaza.libre[aria-pressed=true] { background: var(--reserva-lima); color: var(--reserva-marino); }
+.plaza.libre:focus-visible { outline-color: var(--reserva-lima); }
+.plaza.libre:disabled { opacity: 1; background: #e4eff7; }
+.confirmar-plaza, .tipo-reserva { margin-top: 16px; }
+.confirmar-plaza button, .tipo-reserva button { justify-self: start; }
+.tipo-reserva { display: grid; gap: 12px; max-width: none; }
+.tipo-reserva fieldset { display: grid; gap: 12px; }
+.tipo-reserva select { width: 100%; }
+.tipo-reserva .primary, .confirmar-plaza .primary { background: var(--reserva-lima); color: var(--reserva-marino); }

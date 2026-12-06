@@ -1,0 +1,68 @@
+.portada {
+  display: grid;
+  grid-template-columns: minmax(0, 0.94fr) minmax(0, 1fr);
+  gap: clamp(24px, 5vw, 72px);
+  align-items: center;
+  padding-block: clamp(6px, 2vw, 28px);
+}
+.portada h1 {
+  font-size: clamp(3.5rem, 7.3vw, 6.25rem);
+  line-height: 0.96;
+  letter-spacing: -0.035em;
+}
+.portada h1 span {
+  display: block;
+}
+.portada-intro {
+  max-width: 34ch;
+  margin-top: 24px;
+  color: var(--secundario);
+  font-size: clamp(1rem, 1.5vw, 1.18rem);
+}
+.portada-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 20px;
+  margin-top: 26px;
+}
+.portada-reservar {
+  padding: 12px 20px;
+  background: var(--reserva-lima);
+  color: var(--reserva-marino);
+  border-color: transparent;
+}
+.portada-reservar:hover:enabled {
+  background: var(--reserva-lima-hover);
+}
+.portada-direccion {
+  margin-top: clamp(24px, 4vw, 52px);
+  padding-top: 14px;
+  border-top: 1px solid var(--borde);
+  color: var(--secundario);
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+.portada-ilustracion {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: var(--reserva-radio-panel);
+}
+@media (max-width: 700px) {
+  .portada {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
+  .portada h1 {
+    font-size: clamp(3.25rem, 12vw, 4.5rem);
+  }
+  .portada-intro,
+  .portada-acciones {
+    margin-top: 16px;
+  }
+  .portada-ilustracion {
+    aspect-ratio: 3 / 2;
+    object-fit: cover;
+  }
+}

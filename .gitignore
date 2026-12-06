@@ -1,0 +1,10 @@
+/.env
+/.env.*
+!/.env.example
+**/target/
+/backend/data/
+/backend/data-demo/
+/frontend/node_modules/
+/frontend/build/
+/frontend/coverage/
+*.log

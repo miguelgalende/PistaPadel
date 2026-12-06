@@ -1,0 +1,156 @@
+.public-heading { margin-bottom: 18px; }
+.layout {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(245px, 295px);
+  grid-template-rows: auto 1fr; gap: 16px 24px; align-items: start;
+}
+.layout > .calendar { grid-column: 1; grid-row: 1 / span 2; }
+.layout > .selection { grid-column: 2; grid-row: 1; }
+.pista-info { grid-column: 2; grid-row: 2; }
+.layout:not(:has(.selection)) .pista-info { grid-row: 1; }
+
+
+.pista-info { padding: 14px 0; }
+.pista-info p { margin: 5px 0 12px; overflow-wrap: anywhere; color: var(--secundario); }
+.normas-pista { margin-top: 16px; padding: 14px; background: #e8eefc; border-radius: var(--reserva-radio-control); }
+.pista-info ul { padding-left: 20px; margin-block: 4px 0; font-size: .9rem; }
+.pista-info li + li { margin-top: 6px; }
+.calendar-controls { display: flex; justify-content: space-between; align-items: end; gap: 12px; }
+.date-label { width: min(100%, 204px); }
+.date-label input { width: 100%; }
+.date-nav { display: flex; gap: 8px; }
+.date-nav button { width: 44px; padding: 0; line-height: 1; font-size: 1.45rem; }
+.calendar-heading { margin-block: 18px 14px; }
+.calendar-heading p { margin-top: 4px; }
+.slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(117px, 1fr)); gap: 8px; }
+.slot {
+  display: grid; place-content: center; gap: 2px; min-height: 63px; padding: 6px 5px; text-align: center;
+  font-variant-numeric: tabular-nums; border: 1px solid var(--borde); border-radius: 6px; line-height: 1.25;
+}
+.slot strong { white-space: nowrap; font-size: .94rem; }
+.slot span { font-size: .82rem; font-weight: 600; }
+.slot.LIBRE { background: #eaf5ec; color: #164737; border-color: #abc7b4; }
+button.slot.LIBRE:hover:enabled { background: #dceee0; border-color: var(--verde-accion); }
+.slot.OCUPADA { background: #faf0dc; color: #60450f; border-color: #dfcda8; }
+.slot.BLOQUEADA { background: #eaeef5; color: #333f61; border-color: #c9d1e0; }
+.slot.NO_RESERVABLE { background: #f4f5f3; color: #54635a; }
+.slots button:disabled { opacity: 1; }
+button.slot[aria-pressed=true], button.slot[aria-pressed=true]:hover:enabled {
+  background: var(--verde-accion); color: white; border-color: var(--verde); box-shadow: inset 0 0 0 1px var(--verde);
+}
+.selection { scroll-margin-block: 12px; border-top: 3px solid var(--verde-accion); }
+.selection > button { width: 100%; margin-top: 14px; }
+.slot-details { margin-block: 10px 12px; }
+.slot-details p:first-child::first-letter { text-transform: uppercase; }
+.slot-summary-time { font-size: 1.15rem; font-weight: 750; }
+.slot-summary-time span { font-size: .94rem; font-weight: 550; color: var(--secundario); }
+.duration legend { font-size: .9rem; font-weight: 700; margin-bottom: 5px; }
+.duration-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.duration-options label { position: relative; }
+.duration-options input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.duration-options span { min-height: 44px; display: grid; place-items: center; border: 1px solid var(--borde-control); border-radius: 5px; cursor: pointer; }
+.duration-options input:checked + span { background: #e5f0e8; border-color: var(--verde-accion); box-shadow: inset 0 0 0 1px var(--verde-accion); }
+.duration-options input:disabled + span { color: #53625a; background: #f4f5f3; cursor: default; }
+.duration-options input:focus-visible + span { outline: 3px solid var(--foco); outline-offset: 2px; }
+.calendar-status { padding: 14px 0 6px; }
+.calendar-status button { margin-top: 10px; }
+@media (max-width: 880px) {
+  .layout { display: flex; flex-direction: column; gap: 13px; }
+  .layout > * { width: 100%; }
+  .pista-info { padding: 0; }
+
+
+}
+@media (max-width: 500px) {
+  .slots { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .slot strong { font-size: 1rem; }
+}
+
+
+/* Fase pública: la cuadrícula municipal de solo lectura conserva sus estilos. */
+
+.public-reservas { color: var(--reserva-marino); font-family: var(--reserva-fuente); }
+.public-reservas h1, .public-reservas h2, .public-reservas h3 {
+  font-family: var(--reserva-titulos); font-weight: 700; letter-spacing: 0;
+}
+.public-reservas h1 { font-size: clamp(2.35rem, 5vw, 3.75rem); line-height: .96; }
+.public-reservas h2 { font-size: 1.65rem; }
+.public-reservas h3 { font-size: 1.4rem; }
+.public-reservas .muted, .public-reservas .pista-info p,
+.public-reservas .slot-summary-time span { color: var(--reserva-texto-secundario); }
+.public-reservas .public-heading { margin-bottom: 16px; }
+.public-reservas .layout { grid-template-columns: minmax(0, 1fr) minmax(245px, 285px); }
+.public-reservas .surface { border-color: var(--reserva-borde); border-radius: var(--reserva-radio-panel); }
+.public-reservas button, .public-reservas input[type=date] {
+  min-height: var(--reserva-pulso); border-radius: var(--reserva-radio-control);
+  color: var(--reserva-marino); border-color: var(--reserva-borde-control);
+}
+.public-reservas label { color: var(--reserva-marino); }
+.public-reservas button.primary {
+  background: var(--reserva-lima); color: var(--reserva-marino); border-color: var(--reserva-marino);
+}
+.public-reservas button.primary:hover:enabled { background: var(--reserva-lima-hover); }
+.public-reservas :focus-visible, .public-reservas .duration-options input:focus-visible + span {
+  outline: 2px solid var(--reserva-marino); outline-offset: 3px;
+  box-shadow: 0 0 0 2px white;
+}
+.public-reservas .calendar-controls {
+  display: grid; grid-template-columns: max-content minmax(0, 165px) max-content;
+  justify-content: start; align-items: center; gap: 8px;
+}
+.public-reservas .calendar-controls button { font-size: .88rem; }
+.public-reservas .calendar-controls button:hover:enabled { background: var(--reserva-fondo); }
+.public-reservas .date-nav { gap: 6px; }
+.public-reservas .date-nav button { font-size: 1.4rem; }
+.date-shortcuts { display: flex; gap: 6px; }
+.date-shortcuts button[aria-current=date] {
+  background: var(--reserva-marino); color: white; border-color: var(--reserva-marino);
+}
+.public-reservas .date-shortcuts button[aria-current=date]:hover:enabled { background: #263873; }
+.public-reservas .date-label { width: 100%; min-width: 0; }
+.public-reservas .date-label span {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+.public-reservas input[type=date] {
+  display: block; width: 100%; min-width: 0; max-width: 100%; padding-inline: 8px; text-align: left;
+}
+.public-reservas input[type=date]::-webkit-date-and-time-value { text-align: left; }
+.public-reservas .calendar-heading {
+  margin-block: 12px 9px; padding-top: 10px; border-top: 1px solid var(--reserva-borde);
+}
+
+.public-reservas .slots { grid-template-columns: repeat(auto-fill, minmax(117px, 1fr)); }
+.public-reservas .slot {
+  min-height: 53px; border-radius: var(--reserva-radio-control); font-weight: 600;
+}
+.public-reservas .slot strong { font-size: .93rem; }
+.public-reservas .slot span { font-size: .78rem; }
+.calendar .slot.LIBRE { background: white; color: var(--reserva-marino); border-color: var(--reserva-borde-control); }
+.public-reservas button.slot.LIBRE:hover:enabled { background: #eff3fb; border-color: var(--reserva-marino); }
+.calendar .slot.OCUPADA { background: #fff1f1; color: #842626; border-color: #ebc8c8; }
+.calendar .slot.BLOQUEADA { background: #edf1fc; color: #364471; border-color: #c5cee8; }
+.calendar .slot.NO_RESERVABLE { background: #f5f7fa; color: #536176; border-color: #d7dfe9; }
+.public-reservas .slot.NO_RESERVABLE strong { font-weight: 500; }
+.public-reservas button.slot[aria-pressed=true], .public-reservas button.slot[aria-pressed=true]:hover:enabled {
+  background: var(--reserva-lima); color: var(--reserva-marino); border-color: var(--reserva-marino);
+  box-shadow: inset 0 0 0 1px var(--reserva-marino);
+}
+.public-reservas button.slot[aria-pressed=true]:focus-visible { outline: 2px solid var(--reserva-marino); }
+.public-reservas .selection { border-top-color: var(--reserva-marino); }
+.public-reservas .duration-options span { min-height: var(--reserva-pulso); border-color: var(--reserva-borde-control); }
+.public-reservas .duration-options input:checked + span {
+  background: var(--reserva-lima); border-color: var(--reserva-marino); box-shadow: inset 0 0 0 1px var(--reserva-marino);
+}
+.public-reservas .pista-info .nombre-pista { color: var(--reserva-marino); font-weight: 700; margin-bottom: 3px; }
+.public-reservas .pista-info { padding-top: 12px; border-top: 1px solid var(--reserva-borde); }
+@media (max-width: 540px) {
+  .public-reservas .calendar-controls { grid-template-columns: minmax(0, 1fr) max-content; gap: 6px 8px; }
+  .public-reservas .date-shortcuts { grid-column: 1 / -1; }
+  .public-reservas .public-heading { margin-bottom: 12px; }
+  .public-reservas h1 { font-size: clamp(2rem, 8.9vw, 2.5rem); }
+  .public-reservas .slots { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .public-reservas .slot strong { font-size: 1rem; }
+}
+@supports (-webkit-touch-callout: none) {
+  .public-reservas input[type=date] { padding-inline: 0; }
+  .public-reservas input[type=date]::-webkit-date-and-time-value { text-indent: .5rem; }
+}
