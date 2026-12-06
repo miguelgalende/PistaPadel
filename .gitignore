@@ -8,3 +8,6 @@
 /frontend/build/
 /frontend/coverage/
 *.log
+/frontend/capturas-fase-1/
+/frontend/capturas-partidos/
+/frontend/capturas-terapadel/
