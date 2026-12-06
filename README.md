@@ -18,16 +18,15 @@ Desde PowerShell, en la raíz del proyecto, ejecuta estos comandos para preparar
 
 ```powershell
 if (-not (Test-Path .env)) {
-    Copy-Item .env.example .env
+    $secretoPista = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+    (Get-Content .env.example -Encoding utf8 -Raw).Replace('PISTA_JWT_SECRET=', "PISTA_JWT_SECRET=$secretoPista").Replace('PISTA_ADMIN_PASSWORD=', 'PISTA_ADMIN_PASSWORD=SoloDemo2026') | Set-Content .env -Encoding utf8
 }
-$secretoPista = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
-(Get-Content .env -Encoding utf8 -Raw).Replace('PISTA_JWT_SECRET=', "PISTA_JWT_SECRET=$secretoPista").Replace('PISTA_ADMIN_PASSWORD=', 'PISTA_ADMIN_PASSWORD=SoloDemo2026') | Set-Content .env -Encoding utf8
 docker compose up --build -d
 ```
 
 - Aplicación en [localhost:3191](http://localhost:3191).
 - API en `http://localhost:8191/api`. Las consultas requieren un token.
-- El volumen `pista-municipal_datos` contiene la base H2. Se conserva al ejecutar `docker compose down`.
+- El volumen `pista-municipal_mongo_datos` contiene MongoDB. `docker compose stop` y `docker compose down` conservan sus datos.
 - El administrador se crea al iniciar por primera vez con el correo configurado. Cambiar la contraseña de entorno después de crearlo no modifica su contraseña guardada.
 - La contraseña del ejemplo es ficticia y está pensada para una demo local.
 
@@ -60,7 +59,7 @@ Cierra sesión y crea una segunda cuenta de vecino o inicia sesión con ella. Ab
 
 En **Mis reservas**, quien se une puede **Dejar mi plaza** hasta el inicio. Quien organiza puede **Cancelar partido completo** dentro del plazo configurado. La cancelación administrativa conserva su motivo. Cancelar el partido libera la pista y todas las plazas. El límite de una reserva al día y tres activas incluye las participaciones, contando cada partido una vez por persona.
 
-El esquema H2 añade el alias, una referencia opcional de partido en la reserva y la tabla `plazas_partido`. Las reservas anteriores siguen siendo privadas y conservan sus datos históricos.
+MongoDB guarda el partido y sus plazas en el documento de la reserva. Cada plaza referencia su cuenta y la ficha pública usa el alias.
 
 ## Gestión municipal e historial
 
@@ -71,10 +70,12 @@ Las reservas manuales antiguas conservan el titular, el origen y el administrado
 
 ## Arranque sin Docker
 
-Con Java 21 y Node.js, abre dos terminales de PowerShell desde la raíz. En la primera:
+Con Java 21 y Node.js, usa un replica set MongoDB. Puedes iniciarlo con `docker compose up -d mongo mongo-init`, después de configurar el secreto de la demo, o usar un replica set externo. En una terminal PowerShell desde la raíz:
 
 ```powershell
 Set-Location backend
+$env:MONGODB_URI = 'mongodb://127.0.0.1:27019/?replicaSet=pista&directConnection=true'
+$env:MONGODB_DATABASE = 'pista_municipal'
 $env:PISTA_JWT_SECRET = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
 $env:PISTA_ADMIN_EMAIL = 'admin@example.test'
 $env:PISTA_ADMIN_PASSWORD = 'SoloDemo2026'
@@ -91,52 +92,37 @@ $env:BROWSER = 'none'
 npm.cmd start
 ```
 
-## Dónde se guardan los datos
+## MongoDB y copias de seguridad
 
-| Entorno | Base H2 |
-| --- | --- |
-| Windows desde `backend` | `jdbc:h2:file:./data/pista-municipal`. El archivo es `backend/data/pista-municipal.mv.db`. La ruta relativa se resuelve desde el directorio de trabajo del backend. |
-| Docker Compose | `jdbc:h2:file:/datos/pista-municipal`. El archivo `/datos/pista-municipal.mv.db` está en el volumen nombrado `pista-municipal_datos` con el nombre de proyecto por defecto. Docker Desktop administra su ubicación. |
-| Demo reproducible en Windows | `backend/data-demo/ayuntamiento.mv.db`, seleccionada explícitamente con `PISTA_DB_URL`. |
-| Verificación anterior de persistencia en Windows | `backend/data-demo/verificacion-persistencia.mv.db`. Este archivo contiene los datos ficticios de aquella prueba de reinicio. |
-| Pruebas de integración | `jdbc:h2:mem:pista-test`. Los datos viven en el proceso de pruebas, sin archivo persistente. |
+`MONGODB_URI` configura la conexión al replica set y `MONGODB_DATABASE` el nombre de la base. Compose usa por defecto `mongodb://mongo:27017/?replicaSet=pista` y `pista_municipal`. El puerto local de MongoDB se publica solo en `127.0.0.1` y se puede cambiar con `PISTA_MONGO_PORT`. La conexión local del ejemplo usa `directConnection=true` para el miembro de desarrollo, cuyo nombre interno es `mongo`. Para un despliegue usa un replica set protegido con autenticación y TLS, con la URI suministrada como secreto del entorno.
 
-El archivo H2 guarda cuentas, reservas, plazas de partidos, horarios y bloqueos. El frontend de desarrollo dirige las llamadas a la API mediante un proxy y Nginx cumple la misma función en Docker. Los dos directorios de datos locales quedan fuera de Git. Con el backend detenido se puede copiar el archivo H2 como respaldo. En Docker, `docker compose restart` y `docker compose down` conservan el volumen. `docker compose down -v` lo elimina junto con los datos.
-
-## Demo aislada y comprobación de persistencia en Windows
-
-En una terminal PowerShell, desde la raíz, ejecuta:
+Para un respaldo consistente de la base de la demo, detén el backend mientras dura la copia. Desde la raíz:
 
 ```powershell
-Set-Location backend
-$env:PISTA_DB_URL = 'jdbc:h2:file:./data-demo/ayuntamiento'
-$env:PISTA_DB_USER = 'sa'
-$env:PISTA_DB_PASSWORD = ''
-$env:SERVER_PORT = '8192'
-$env:SERVER_ADDRESS = '127.0.0.1'
-$env:PISTA_JWT_SECRET = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
-$env:PISTA_ADMIN_EMAIL = 'admin@example.test'
-$env:PISTA_ADMIN_PASSWORD = 'SoloDemo2026'
-.\mvnw.cmd spring-boot:run
+docker compose stop backend
+docker compose exec -T mongo mongodump --db pista_municipal --archive=/tmp/pista.archive
+New-Item -ItemType Directory -Force backend/data | Out-Null
+docker compose cp mongo:/tmp/pista.archive ./backend/data/pista.archive
+docker compose start backend
 ```
 
-En otra terminal, desde la raíz:
+Guarda el archivo de respaldo fuera de Git. Para verificarlo, restáuralo en una base vacía con `mongorestore --archive=/tmp/pista.archive --nsFrom='pista_municipal.*' --nsTo='pista_restaurada.*'` y compara los recuentos antes de cambiar `MONGODB_DATABASE`. `docker compose down -v` elimina el volumen.
+
+## Migración desde H2
+
+1. Detén el backend que usa H2. Copia `backend/data/pista-municipal.mv.db` a un fichero `respaldo-*.mv.db` dentro de `backend/data` y verifica que ambos tienen el mismo SHA-256 con `Get-FileHash`. Conserva el original y, si usabas la versión Docker con H2, su volumen histórico.
+2. Arranca MongoDB con el replica set listo y usa una base dedicada, con el backend de destino detenido durante la importación. Desde `backend`, sustituye el nombre de archivo por el del respaldo:
 
 ```powershell
-Set-Location frontend
-npm.cmd ci
-$env:PORT = '3192'
-$env:HOST = '127.0.0.1'
-$env:BROWSER = 'none'
-$env:PISTA_API_PROXY = 'http://127.0.0.1:8192'
-npm.cmd start
+$env:MONGODB_URI = 'mongodb://127.0.0.1:27019/?replicaSet=pista&directConnection=true'
+$env:MONGODB_DATABASE = 'pista_municipal'
+.\mvnw.cmd -Pimportar-h2 spring-boot:run '-Dspring-boot.run.main-class=com.miguelgalende.pista_municipal.migracion.ImportarH2' '-Dspring-boot.run.arguments=--simular data/respaldo-migracion.mv.db'
+.\mvnw.cmd -Pimportar-h2 spring-boot:run '-Dspring-boot.run.main-class=com.miguelgalende.pista_municipal.migracion.ImportarH2' '-Dspring-boot.run.arguments=--importar data/respaldo-migracion.mv.db'
 ```
 
-1. Abre [localhost:3192](http://127.0.0.1:3192). Crea la cuenta ficticia `usuario@example.test` con `VecinoDemo2026`. Elige un inicio libre para mañana, selecciona 60 minutos si los dos bloques están disponibles y confirma.
-2. Entra al panel municipal como `admin@example.test` con `SoloDemo2026`. Bloquea una franja distinta para mañana con el motivo «Mantenimiento de demo».
-3. En **Calendario**, comprueba los estados **Ocupada** y **Bloqueada**. Guarda la fecha y las horas.
-4. Detén ambos servicios con `Ctrl+C`. En las mismas terminales, ejecuta de nuevo `.\mvnw.cmd spring-boot:run` y `npm.cmd start` respectivamente. Las variables de la terminal conservan la ruta de la base y la clave de sesión.
-5. Comprueba los dos estados en la misma fecha, la reserva en **Mis reservas** y la reserva y el bloqueo con su motivo en el **Panel de administración**.
+El importador abre el respaldo en solo lectura, valida las referencias y muestra los recuentos de cuentas, reservas, partidos, plazas, horarios, bloqueos y rechazos. La importación se puede repetir antes de que el destino reciba escrituras del backend. Usa `--verificar` en lugar de `--importar` para comparar el respaldo con el destino sin insertar documentos. Si hay documentos distintos con los mismos identificadores o filas incompatibles, interrumpe la operación con un diagnóstico. Si el origen usa credenciales H2 distintas, proporciona `PISTA_DB_USER` y `PISTA_DB_PASSWORD` solo en la terminal de importación.
+
+3. Tras comparar recuentos y contenido, arranca el backend con la base importada y verifica el calendario y el historial. Para preservar las sesiones vigentes, usa el mismo secreto JWT que empleaba el backend anterior. Como H2 queda congelada tras el cambio, cualquier vuelta al origen debe tener en cuenta las escrituras posteriores en MongoDB.
 
 ## Reglas iniciales de demo
 
@@ -154,7 +140,7 @@ La antelación, el plazo de cancelación y la zona se configuran mediante las va
 
 Las fechas del calendario y el horizonte de reserva se calculan en la zona del municipio. Las franjas tienen duración real en minutos. Los plazos de cancelación se calculan desde el inicio en la zona municipal y expresan horas transcurridas. La API y la base guardan el inicio y fin como instantes UTC. El navegador formatea las horas con la zona de la pista.
 
-La confirmación online usa `POST /api/reservas` con `inicio` en UTC, `bloques` entre 1 y 3 y la cabecera `Idempotency-Key`. El titular se obtiene de la sesión. Por ejemplo, enviar dos bloques reserva 60 minutos y consume una sola reserva en ambos límites. Una reserva finalizada sigue contando para su día de juego. El límite de tres activas solo incluye las futuras y las que están en curso. Repetir una confirmación con la misma cuenta, clave, inicio, duración, modalidad y posición del organizador cuando corresponda conserva su resultado. El backend coordina los cambios de horario, bloqueos y confirmaciones con un bloqueo transaccional sobre la fila de la pista. H2 se ejecuta en el proceso del backend y el despliegue usa una sola instancia de ese servicio.
+La confirmación online usa `POST /api/reservas` con `inicio` en UTC, `bloques` entre 1 y 3 y la cabecera `Idempotency-Key`. El titular se obtiene de la sesión. Por ejemplo, enviar dos bloques reserva 60 minutos y consume una sola reserva en ambos límites. Una reserva finalizada sigue contando para su día de juego. El límite de tres activas solo incluye las futuras y las que están en curso. Repetir una confirmación con la misma cuenta, clave, inicio, duración, modalidad y posición del organizador cuando corresponda conserva su resultado. Las operaciones de agenda modifican primero un documento común de coordinación en una transacción del replica set. Los reintentos del driver vuelven a evaluar la disponibilidad y los límites ante conflictos transitorios.
 
 ## Dónde está cada funcionalidad
 
@@ -177,7 +163,10 @@ Maven y el soporte de Java del IDE escriben compilados en carpetas `target`. Si 
 
 ## Pruebas
 
+Inicia un replica set dedicado, por ejemplo con `docker run -d --name pista-mongo-pruebas -p 127.0.0.1:27018:27017 mongo:8.0 --replSet pista --bind_ip_all`. Cuando responda, inicialízalo con `docker exec pista-mongo-pruebas mongosh --eval "rs.initiate({_id:'pista',members:[{_id:0,host:'localhost:27017'}]})"`. Maven crea una base aleatoria y la elimina al terminar. Usa una URI de pruebas independiente de desarrollo y producción.
+
 ```powershell
+$env:PISTA_MONGO_TEST_URI = 'mongodb://127.0.0.1:27018/?replicaSet=pista&directConnection=true'
 Set-Location backend
 .\mvnw.cmd clean test
 Set-Location ..\frontend

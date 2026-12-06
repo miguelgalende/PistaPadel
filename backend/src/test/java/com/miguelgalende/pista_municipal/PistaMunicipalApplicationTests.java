@@ -23,12 +23,18 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.JdbcTemplate;
+import com.mongodb.client.MongoClient;
+import com.mongodb.client.MongoDatabase;
+import org.bson.Document;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.junit.jupiter.api.AfterAll;
+import static com.mongodb.client.model.Filters.*;
+import static com.mongodb.client.model.Updates.*;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 @SpringBootTest(properties = {
-        "spring.datasource.url=jdbc:h2:mem:pista-test;DB_CLOSE_DELAY=-1",
         "jwt.secret=clave-ficticia-de-pruebas-pista-municipal",
         "pista.zona=Atlantic/Canary",
         "PISTA_CORREO_REMITENTE=municipio@example.test",
@@ -50,15 +56,31 @@ class PistaMunicipalApplicationTests {
     org.springframework.mail.javamail.JavaMailSender correo;
 
     @Autowired MockMvc api;
-    @Autowired JdbcTemplate db;
+    private static final String BASE_PRUEBAS = "pista_prueba_" + UUID.randomUUID().toString().replace("-", "");
+    @Autowired MongoClient mongo;
+    MongoDatabase db;
+
+    @DynamicPropertySource
+    static void mongoPruebas(DynamicPropertyRegistry propiedades) {
+        String uri = System.getenv("PISTA_MONGO_TEST_URI");
+        if (uri == null || uri.isBlank()) throw new IllegalStateException("Configura PISTA_MONGO_TEST_URI para el replica set de pruebas");
+        propiedades.add("spring.data.mongodb.uri", () -> uri);
+        propiedades.add("MONGODB_DATABASE", () -> BASE_PRUEBAS);
+    }
+
+    @AfterAll
+    static void borrarBaseDePruebas(@Autowired MongoClient mongo) {
+        mongo.getDatabase(BASE_PRUEBAS).drop();
+    }
     @Autowired ObjectMapper json;
 
     @BeforeEach
     void limpiar() {
-        db.update("DELETE FROM confirmaciones_rechazadas");
-        db.update("DELETE FROM reservas");
-        db.update("DELETE FROM bloqueos");
-        db.update("DELETE FROM horarios");
+        db = mongo.getDatabase(BASE_PRUEBAS);
+        for (String coleccion : List.of("confirmaciones_rechazadas", "reservas", "bloqueos", "horarios")) {
+            db.getCollection(coleccion).deleteMany(empty());
+        }
+        db.getCollection("usuarios").updateOne(eq("_id", "municipal@example.test"), unset("alias_publico"));
     }
 
     @Test
@@ -66,7 +88,7 @@ class PistaMunicipalApplicationTests {
         String inicio = "2026-07-02T08:00:00Z";
         assertThat(ejecutarAlMismoTiempo(reserva(vecino(), "simultanea", inicio),
                 reserva(vecino(), "simultanea", inicio))).containsExactlyInAnyOrder(201, 409);
-        assertThat(db.queryForObject("SELECT COUNT(*) FROM reservas", Integer.class)).isEqualTo(1);
+        assertThat(db.getCollection("reservas").countDocuments()).isEqualTo(1);
     }
 
     @Test
@@ -79,9 +101,9 @@ class PistaMunicipalApplicationTests {
         var codigos = ejecutarAlMismoTiempo(solicitudReserva, solicitudBloqueo);
         boolean reservaGanadora = codigos.getFirst() == 201;
         assertThat(codigos).containsExactlyElementsOf(reservaGanadora ? List.of(201, 409) : List.of(409, 204));
-        assertThat(db.queryForObject("SELECT COUNT(*) FROM reservas WHERE motivo_cancelacion IS NULL", Integer.class))
+        assertThat(db.getCollection("reservas").countDocuments(eq("motivo_cancelacion", null)))
                 .isEqualTo(reservaGanadora ? 1 : 0);
-        assertThat(db.queryForObject("SELECT COUNT(*) FROM bloqueos", Integer.class))
+        assertThat(db.getCollection("bloqueos").countDocuments())
                 .isEqualTo(reservaGanadora ? 0 : 1);
         api.perform(get("/api/disponibilidad").header("Authorization", vecino()).param("fecha", "2026-07-02"))
                 .andExpect(jsonPath("$[0].inicio").value("2026-07-02T08:00:00Z"))
@@ -270,7 +292,7 @@ class PistaMunicipalApplicationTests {
                 {"inicio":"2026-07-03T09:30","fin":"2026-07-03T10:00","motivo":"Torneo"}
                 """)).andExpect(status().isNoContent());
         api.perform(reserva(vecino, "hueco", "2026-07-03T08:00:00Z", 3)).andExpect(status().isConflict());
-        assertThat(db.queryForObject("SELECT COUNT(*) FROM reservas", Integer.class)).isEqualTo(1);
+        assertThat(db.getCollection("reservas").countDocuments()).isEqualTo(1);
     }
 
     @Test
@@ -382,7 +404,7 @@ class PistaMunicipalApplicationTests {
         api.perform(delete("/api/reservas/" + id).header("Authorization", titular)).andExpect(status().isNoContent());
         api.perform(get("/api/partidos-abiertos").header("Authorization", vecino())).andExpect(jsonPath("$.length()").value(0));
         api.perform(get("/api/disponibilidad").header("Authorization", vecino()).param("fecha", "2026-07-02")).andExpect(jsonPath("$[0].estado").value("LIBRE"));
-        assertThat(db.queryForObject("SELECT COUNT(*) FROM plazas_partido", Integer.class)).isZero();
+        assertThat(contarPlazas()).isZero();
     }
 
     @Test
@@ -392,7 +414,7 @@ class PistaMunicipalApplicationTests {
         api.perform(plaza(jugador("Ro"), partido, 3)).andExpect(status().isNoContent());
         assertThat(ejecutarAlMismoTiempo(plaza(jugador("Alex"), partido, 4), plaza(jugador("Max"), partido, 4)))
                 .containsExactlyInAnyOrder(204, 409);
-        assertThat(db.queryForObject("SELECT COUNT(*) FROM plazas_partido", Integer.class)).isEqualTo(4);
+        assertThat(contarPlazas()).isEqualTo(4);
     }
 
     @Test
@@ -405,7 +427,7 @@ class PistaMunicipalApplicationTests {
         api.perform(bloqueo).andExpect(status().isConflict()).andExpect(jsonPath("$.detalles.reservas.length()").value(1));
         var suplente = jugador("Lucas");
         api.perform(abierto(suplente, "reintento", MANANA, 4)).andExpect(status().isConflict());
-        var id = db.queryForObject("SELECT id FROM reservas WHERE partido_publico = ?", UUID.class, UUID.fromString(partido));
+        var id = db.getCollection("reservas").find(eq("partido_publico", partido)).first().getString("_id");
         api.perform(delete("/api/reservas/" + id).header("Authorization", titular)).andExpect(status().isNoContent());
         api.perform(abierto(suplente, "reintento", MANANA, 4)).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.message").value("La franja ya no está disponible"));
@@ -420,7 +442,7 @@ class PistaMunicipalApplicationTests {
         var titular = jugador("María");
         assertThat(ejecutarAlMismoTiempo(abierto(titular, "abierta", MANANA, 3), reserva(vecino(), "privada", MANANA)))
                 .containsExactlyInAnyOrder(201, 409);
-        assertThat(db.queryForObject("SELECT COUNT(*) FROM reservas", Integer.class)).isOne();
+        assertThat(db.getCollection("reservas").countDocuments()).isOne();
         api.perform(get("/api/disponibilidad").header("Authorization", vecino()).param("fecha", "2026-07-02")).andExpect(jsonPath("$[0].estado").value("OCUPADA"));
     }
 
@@ -428,14 +450,14 @@ class PistaMunicipalApplicationTests {
     void cancelarMientrasSeInscribeNoDejaPlazasHuerfanas() throws Exception {
         var titular = jugador("Dani");
         var partido = publicar(titular, MANANA);
-        var id = db.queryForObject("SELECT id FROM reservas WHERE partido_publico = ?", UUID.class, UUID.fromString(partido));
+        var id = db.getCollection("reservas").find(eq("partido_publico", partido)).first().getString("_id");
         var jugador = jugador("Sara");
         var estados = ejecutarAlMismoTiempo(plaza(jugador, partido, 3),
                 conJson(post("/api/admin/reservas/" + id + "/cancelacion").header("Authorization", admin()),
                         "{\"motivo\":\"Incidencia\"}"));
         assertThat(estados.getFirst()).isIn(204, 409);
         assertThat(estados.getLast()).isEqualTo(204);
-        assertThat(db.queryForObject("SELECT COUNT(*) FROM plazas_partido", Integer.class)).isZero();
+        assertThat(contarPlazas()).isZero();
         api.perform(get("/api/reservas").header("Authorization", jugador)).andExpect(jsonPath("$.length()").value(0));
     }
 
@@ -466,11 +488,11 @@ class PistaMunicipalApplicationTests {
         api.perform(conJson(put("/api/mi-alias").header("Authorization", sinAlias), "{\"alias\":\"correo@example.test\"}"))
                 .andExpect(status().isBadRequest());
         api.perform(abierto(sinAlias, "alias", MANANA, 1)).andExpect(status().isBadRequest());
-        assertThat(db.queryForObject("SELECT COUNT(*) FROM reservas", Integer.class)).isZero();
+        assertThat(db.getCollection("reservas").countDocuments()).isZero();
         var ana = jugador("Ana");
         String inicio = "2026-07-01T10:30:00Z";
         var partido = publicar(ana, inicio);
-        var id = db.queryForObject("SELECT id FROM reservas", UUID.class);
+        var id = db.getCollection("reservas").find().first().getString("_id");
         api.perform(delete("/api/reservas/" + id).header("Authorization", ana)).andExpect(status().isConflict());
         api.perform(put("/api/partidos-abiertos/" + partido + "/plazas/2")).andExpect(status().isUnauthorized());
         var cuentaAdmin = admin();
@@ -518,9 +540,9 @@ class PistaMunicipalApplicationTests {
                 {"email":"%s","password":"SoloPruebas2026","nombre":"Ana","apellidos":"García","telefono":"+34 600123456"}
                 """.formatted(correo))).andExpect(status().isCreated())
                 .andExpect(jsonPath("$.telefono").doesNotExist()).andExpect(jsonPath("$.nombre").doesNotExist());
-        assertThat(db.queryForObject("SELECT nombre FROM usuarios WHERE email = ?", String.class, correo)).isEqualTo("Ana");
-        assertThat(db.queryForObject("SELECT apellidos FROM usuarios WHERE email = ?", String.class, correo)).isEqualTo("García");
-        assertThat(db.queryForObject("SELECT telefono FROM usuarios WHERE email = ?", String.class, correo)).isEqualTo("+34 600123456");
+        assertThat(db.getCollection("usuarios").find(eq("_id", correo)).first().getString("nombre")).isEqualTo("Ana");
+        assertThat(db.getCollection("usuarios").find(eq("_id", correo)).first().getString("apellidos")).isEqualTo("García");
+        assertThat(db.getCollection("usuarios").find(eq("_id", correo)).first().getString("telefono")).isEqualTo("+34 600123456");
     }
 
     @Test
@@ -574,12 +596,34 @@ class PistaMunicipalApplicationTests {
                 .andExpect(jsonPath("$[0].tipoPartido").value("COMPETITIVO"));
     }
 
+    @Test
+    void historialIncluyeReservasEnCursoFinalizadasYCanceladasDelTitular() throws Exception {
+        String email = UUID.randomUUID() + "@example.test";
+        String token = registrarVecino(email);
+        sembrarReserva(email, "pasada", "2026-07-01T08:00:00Z", "2026-07-01T08:30:00Z", "ONLINE", null);
+        sembrarReserva(email, "en-curso", "2026-07-01T09:30:00Z", "2026-07-01T10:30:00Z", "ONLINE", null);
+        var cancelada = sembrarReserva(email, "cancelada", "2026-07-02T08:00:00Z", "2026-07-02T08:30:00Z", "ONLINE", null);
+        db.getCollection("reservas").updateOne(eq("_id", cancelada.toString()), set("motivo_cancelacion", "Cancelada"));
+        api.perform(get("/api/reservas").header("Authorization", token))
+                .andExpect(jsonPath("$.length()").value(3))
+                .andExpect(jsonPath("$[0].cancelable").value(false))
+                .andExpect(jsonPath("$[1].cancelable").value(false))
+                .andExpect(jsonPath("$[2].motivoCancelacion").value("Cancelada"));
+        api.perform(get("/api/reservas").header("Authorization", vecino()))
+                .andExpect(jsonPath("$.length()").value(0));
+    }
+
+    private int contarPlazas() {
+        return db.getCollection("reservas").find().into(new java.util.ArrayList<>()).stream()
+                .mapToInt(reserva -> reserva.getList("plazas", Document.class, List.of()).size()).sum();
+    }
+
     private UUID sembrarReserva(String vecino, String clave, String inicio, String fin, String origen, String gestor) {
         UUID id = UUID.randomUUID();
-        db.update("""
-                INSERT INTO reservas (id, vecino, clave, inicio, fin, origen, gestionado_por)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """, id, vecino, clave, OffsetDateTime.parse(inicio), OffsetDateTime.parse(fin), origen, gestor);
+        db.getCollection("reservas").insertOne(new Document("_id", id.toString()).append("vecino", vecino)
+                .append("clave", clave).append("inicio", java.util.Date.from(Instant.parse(inicio)))
+                .append("fin", java.util.Date.from(Instant.parse(fin))).append("origen", origen)
+                .append("gestionado_por", gestor));
         return id;
     }
 

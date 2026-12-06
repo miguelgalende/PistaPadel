@@ -8,6 +8,7 @@ import jakarta.validation.constraints.Size;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.HexFormat;
@@ -16,7 +17,10 @@ import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.JdbcTemplate;
+import com.miguelgalende.pista_municipal.configuracion.AlmacenMongo;
+import static com.mongodb.client.model.Filters.*;
+import static com.mongodb.client.model.Updates.*;
+import static com.miguelgalende.pista_municipal.configuracion.AlmacenMongo.fecha;
 import org.springframework.mail.MailException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
@@ -31,13 +35,13 @@ class RecuperacionController {
     record Cambio(@NotBlank @Pattern(regexp = "[0-9a-f]{64}") String token,
                   @NotBlank @Size(min = 8, max = 72) String password) {}
 
-    private final JdbcTemplate db;
+    private final AlmacenMongo db;
     private final PasswordEncoder passwords;
     private final ObjectProvider<JavaMailSender> correo;
     private final String remitente;
     private final String origen;
 
-    RecuperacionController(JdbcTemplate db, PasswordEncoder passwords, ObjectProvider<JavaMailSender> correo,
+    RecuperacionController(AlmacenMongo db, PasswordEncoder passwords, ObjectProvider<JavaMailSender> correo,
                            @Value("${PISTA_CORREO_REMITENTE:}") String remitente,
                            @Value("${PISTA_URL_PUBLICA:}") String origen) {
         this.db = db;
@@ -58,10 +62,9 @@ class RecuperacionController {
         var token = UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", "");
         var hash = hash(token);
         var ahora = OffsetDateTime.now(ZoneOffset.UTC);
-        int actualizadas = db.update("""
-                UPDATE usuarios SET recuperacion_hash = ?, recuperacion_expira = ?
-                WHERE email = ? AND (recuperacion_expira IS NULL OR recuperacion_expira <= ?)
-                """, hash, ahora.plusMinutes(30), email, ahora.plusMinutes(29));
+        long actualizadas = db.guardar("usuarios", and(eq("_id", email), or(eq("recuperacion_expira", null),
+                lte("recuperacion_expira", fecha(ahora.plusMinutes(29).toInstant())))),
+                combine(set("recuperacion_hash", hash), set("recuperacion_expira", fecha(ahora.plusMinutes(30).toInstant()))), false);
         if (actualizadas == 0) return;
 
         var mensaje = new SimpleMailMessage();
@@ -73,7 +76,7 @@ class RecuperacionController {
         try {
             servicio.send(mensaje);
         } catch (MailException fallo) {
-            db.update("UPDATE usuarios SET recuperacion_hash = NULL, recuperacion_expira = NULL WHERE recuperacion_hash = ?", hash);
+            db.guardar("usuarios", eq("recuperacion_hash", hash), combine(unset("recuperacion_hash"), unset("recuperacion_expira")), false);
             org.slf4j.LoggerFactory.getLogger(RecuperacionController.class).warn("Falló el envío de recuperación por SMTP");
         }
     }
@@ -84,12 +87,12 @@ class RecuperacionController {
         Usuarios.validarPassword(datos.password());
         var hash = hash(datos.token());
         var ahora = OffsetDateTime.now(ZoneOffset.UTC);
-        if (db.queryForObject("SELECT COUNT(*) FROM usuarios WHERE recuperacion_hash = ? AND recuperacion_expira > ?",
-                Integer.class, hash, ahora) == 0) throw enlaceInvalido();
-        int actualizadas = db.update("""
-                UPDATE usuarios SET password_hash = ?, credencial = ?, recuperacion_hash = NULL, recuperacion_expira = NULL
-                WHERE recuperacion_hash = ? AND recuperacion_expira > ?
-                """, passwords.encode(datos.password()), UUID.randomUUID().toString(), hash, OffsetDateTime.now(ZoneOffset.UTC));
+        var vigente = and(eq("recuperacion_hash", hash), gt("recuperacion_expira", fecha(ahora.toInstant())));
+        if (db.contar("usuarios", vigente) == 0) throw enlaceInvalido();
+        long actualizadas = db.guardar("usuarios", and(eq("recuperacion_hash", hash),
+                        gt("recuperacion_expira", fecha(Instant.now()))),
+                combine(set("password_hash", passwords.encode(datos.password())), set("credencial", UUID.randomUUID().toString()),
+                        unset("recuperacion_hash"), unset("recuperacion_expira")), false);
         if (actualizadas == 0) throw enlaceInvalido();
     }
 

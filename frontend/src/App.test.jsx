@@ -292,3 +292,26 @@ test("redirige al calendario si un vecino abre la ruta de administración", asyn
   expect(window.location.pathname).toBe("/calendario");
   expect(fetch.mock.calls.some(([url]) => url.startsWith("/api/admin"))).toBe(false);
 });
+
+test("etiqueta las reservas vigentes y el historial", async () => {
+  restaurarSesion();
+  const ahora = Date.now();
+  const reserva = (id, inicio, fin, datos = {}) => ({
+    id, inicio: new Date(ahora + inicio * 60000).toISOString(),
+    fin: new Date(ahora + fin * 60000).toISOString(), tipo: "PRIVADA", ...datos,
+  });
+  const historial = [
+    reserva("pasada", -120, -60), reserva("en-curso", -10, 20),
+    reserva("proxima", 100, 160, { cancelable: true }),
+    reserva("cancelada", 200, 260, { motivoCancelacion: "Mantenimiento" }),
+  ];
+  global.fetch.mockImplementation(url => respuesta(url === "/api/pista" ? pista : url === "/api/reservas" ? historial : []));
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Mis reservas" }));
+  expect(await screen.findByText("En curso", { exact: true })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Historial" })).toBeInTheDocument();
+  expect(screen.getByText("Finalizada")).toBeInTheDocument();
+  expect(screen.getByText("Cancelada")).toBeInTheDocument();
+  expect(screen.getByText("Próxima")).toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: "Cancelar reserva" })).toHaveLength(1);
+});

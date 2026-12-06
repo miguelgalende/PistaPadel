@@ -10,9 +10,13 @@ import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Bean;
-import org.springframework.dao.DuplicateKeyException;
+import com.mongodb.MongoWriteException;
+import com.mongodb.ErrorCategory;
+import com.miguelgalende.pista_municipal.configuracion.AlmacenMongo;
+import org.bson.Document;
+import static com.mongodb.client.model.Filters.eq;
+import static com.mongodb.client.model.Updates.*;
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
@@ -39,11 +43,11 @@ public class Usuarios {
                  @jakarta.validation.constraints.Pattern(regexp = "[\\p{L}][\\p{L}\\p{M} .’'-]{0,31}") String alias) {}
     private record Cuenta(String email, String hash, String credencial, String rol, String alias) {}
 
-    private final JdbcTemplate db;
+    private final AlmacenMongo db;
     private final PasswordEncoder passwords;
     private final JwtUtil jwt;
 
-    Usuarios(JdbcTemplate db, PasswordEncoder passwords, JwtUtil jwt) {
+    Usuarios(AlmacenMongo db, PasswordEncoder passwords, JwtUtil jwt) {
         this.db = db;
         this.passwords = passwords;
         this.jwt = jwt;
@@ -53,6 +57,7 @@ public class Usuarios {
     ApplicationRunner administrador(@Value("${pista.admin-email}") String email,
                                      @Value("${pista.admin-password}") String password) {
         return args -> {
+            db.preparar();
             if (email.isBlank() && password.isBlank()) return;
             if (email.isBlank()) throw new IllegalStateException("Falta PISTA_ADMIN_EMAIL");
             var existente = buscar(normalizar(email));
@@ -89,36 +94,35 @@ public class Usuarios {
         var cuenta = new Cuenta(normalizar(acceso.email()), passwords.encode(acceso.password()),
                 UUID.randomUUID().toString(), rol, null);
         try {
-            db.update("""
-                    INSERT INTO usuarios (email, password_hash, credencial, rol, nombre, apellidos, telefono)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """, cuenta.email(), cuenta.hash(), cuenta.credencial(), rol,
-                    opcional(acceso.nombre()), opcional(acceso.apellidos()), opcional(acceso.telefono()));
+            db.insertar("usuarios", new Document("_id", cuenta.email()).append("password_hash", cuenta.hash())
+                    .append("credencial", cuenta.credencial()).append("rol", rol)
+                    .append("nombre", opcional(acceso.nombre())).append("apellidos", opcional(acceso.apellidos()))
+                    .append("telefono", opcional(acceso.telefono())));
             return cuenta;
-        } catch (DuplicateKeyException ex) {
+        } catch (MongoWriteException ex) {
+            if (ex.getError().getCategory() != ErrorCategory.DUPLICATE_KEY) throw ex;
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Ya existe una cuenta con ese correo");
         }
     }
 
     CuentaPropia cuentaPropia(String email) {
-        return db.queryForObject("SELECT nombre, apellidos, telefono FROM usuarios WHERE email = ?",
-                (fila, indice) -> new CuentaPropia(email, fila.getString("nombre"),
-                        fila.getString("apellidos"), fila.getString("telefono")), email);
+        var fila = db.uno("usuarios", eq("_id", email));
+        return new CuentaPropia(email, fila.getString("nombre"), fila.getString("apellidos"), fila.getString("telefono"));
     }
 
     void actualizarCuenta(String email, DatosCuenta datos) {
-        db.update("UPDATE usuarios SET nombre = ?, apellidos = ?, telefono = ? WHERE email = ?",
-                opcional(datos.nombre()), opcional(datos.apellidos()), opcional(datos.telefono()), email);
+        db.guardar("usuarios", eq("_id", email), combine(set("nombre", opcional(datos.nombre())),
+                set("apellidos", opcional(datos.apellidos())), set("telefono", opcional(datos.telefono()))), false);
     }
 
     void guardarAlias(String email, Alias alias) {
-        db.update("UPDATE usuarios SET alias_publico = ? WHERE email = ?", alias.alias().strip(), email);
+        db.guardar("usuarios", eq("_id", email), set("alias_publico", alias.alias().strip()), false);
     }
 
     private Cuenta buscar(String email) {
-        return db.query("SELECT * FROM usuarios WHERE email = ?", (row, index) ->
-                new Cuenta(row.getString("email"), row.getString("password_hash"),
-                        row.getString("credencial"), row.getString("rol"), row.getString("alias_publico")), email).stream().findFirst().orElse(null);
+        var fila = db.uno("usuarios", eq("_id", email));
+        return fila == null ? null : new Cuenta(email, fila.getString("password_hash"), fila.getString("credencial"),
+                fila.getString("rol"), fila.getString("alias_publico"));
     }
 
     private Sesion sesion(Cuenta cuenta) {

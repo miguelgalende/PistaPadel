@@ -20,7 +20,7 @@ class ReservasController {
 
     @GetMapping("/reservas")
     List<Reservas.Reserva> propias(Principal vecino) {
-        return reservas.proximas(vecino.getName());
+        return reservas.historial(vecino.getName());
     }
 
     @PostMapping("/reservas")
@@ -30,7 +30,7 @@ class ReservasController {
         if (solicitud.isUserInRole("ADMIN") && peticion.modalidad() != Reservas.Modalidad.ABIERTA) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "La cuenta de administración solo puede publicar partidos abiertos.");
         }
-        return reservas.confirmar(vecino.getName(), clave, peticion).paraUsuario(vecino.getName());
+        return reservas.confirmar(vecino.getName(), clave, peticion).paraUsuario(vecino.getName(), false);
     }
 
     @DeleteMapping("/reservas/{id}")

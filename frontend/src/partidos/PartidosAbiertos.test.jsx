@@ -86,7 +86,7 @@ test("una participación se retira desde Mis reservas y deja libre la plaza", as
   global.fetch.mockImplementation((url, opciones) => {
     if (url === "/api/pista") return ok(pista);
     if (url.endsWith("/mi-plaza") && opciones.method === "DELETE") retirada = true;
-    if (url === "/api/reservas") return ok(retirada ? [] : [{ ...partido, id: "publica", partido: "publica", tipo: "PARTICIPANTE", cancelable: true }]);
+    if (url === "/api/reservas") return ok(retirada ? [] : [{ ...partido, inicio: new Date(Date.now() + 3600000).toISOString(), fin: new Date(Date.now() + 7200000).toISOString(), id: "publica", partido: "publica", tipo: "PARTICIPANTE", cancelable: true }]);
     return ok([]);
   });
   render(<App />);

@@ -14,22 +14,23 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.time.Duration;
-import java.sql.ResultSet;
-import java.sql.SQLException;
+import com.miguelgalende.pista_municipal.configuracion.AlmacenMongo;
+import org.bson.Document;
+import org.bson.conversions.Bson;
+import static com.mongodb.client.model.Filters.*;
+import static com.mongodb.client.model.Sorts.ascending;
+import static com.mongodb.client.model.Updates.*;
+import static com.miguelgalende.pista_municipal.configuracion.AlmacenMongo.*;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
@@ -48,10 +49,10 @@ public class Reservas {
                    boolean cancelable, @JsonInclude(JsonInclude.Include.NON_NULL) String origen,
                    @JsonInclude(JsonInclude.Include.NON_NULL) String gestionadoPor, @JsonIgnore Integer bloques,
                    UUID partido, @JsonIgnore Integer posicionOrganizador, String tipo, String tipoPartido) {
-        Reserva paraUsuario(String usuario) {
+        Reserva paraUsuario(String usuario, boolean puedeDejarPlaza) {
             boolean titular = vecino.equals(usuario);
             return new Reserva(titular ? id : partido, titular ? vecino : null, inicio, fin, motivoCancelacion,
-                    !titular || cancelable, null, null, bloques, partido, posicionOrganizador, titular ? tipo : "PARTICIPANTE", tipoPartido);
+                    titular ? cancelable : puedeDejarPlaza, null, null, bloques, partido, posicionOrganizador, titular ? tipo : "PARTICIPANTE", tipoPartido);
         }
     }
 
@@ -78,14 +79,14 @@ public class Reservas {
         }
     }
 
-    private final JdbcTemplate db;
+    private final AlmacenMongo db;
     private final PistaConfig pista;
     private final Clock reloj;
 
     private final AgendaPista agenda;
     private final Partidos partidos;
 
-    Reservas(JdbcTemplate db, PistaConfig pista, Clock reloj, AgendaPista agenda, Partidos partidos) {
+    Reservas(AlmacenMongo db, PistaConfig pista, Clock reloj, AgendaPista agenda, Partidos partidos) {
         this.agenda = agenda;
         this.partidos = partidos;
         this.db = db;
@@ -93,12 +94,12 @@ public class Reservas {
         this.reloj = reloj;
     }
 
-    @Transactional
     public List<Franja> disponibilidad(LocalDate fecha) {
-        agenda.bloquearCambios();
-        Instant ahora = reloj.instant();
-        validarFecha(fecha, ahora);
-        return franjas(fecha, ahora);
+        return db.transaccionPista(() -> {
+            Instant ahora = reloj.instant();
+            validarFecha(fecha, ahora);
+            return franjas(fecha, ahora);
+        });
     }
 
     private List<Franja> franjas(LocalDate fecha, Instant ahora) {
@@ -122,14 +123,25 @@ public class Reservas {
     }
 
     private List<Tramo> tramos(String tabla, Instant inicio, Instant fin) {
-        String sql = "SELECT inicio, fin FROM " + tabla + " WHERE inicio < ? AND fin > ?";
-        if (tabla.equals("reservas")) sql += " AND motivo_cancelacion IS NULL";
-        return db.query(sql, (row, index) -> new Tramo(instante(row, "inicio"), instante(row, "fin")),
-                utc(fin), utc(inicio));
+        Bson filtro = and(lt("inicio", fecha(fin)), gt("fin", fecha(inicio)));
+        if (tabla.equals("reservas")) filtro = and(filtro, eq("motivo_cancelacion", null));
+        return db.buscar(tabla, filtro, ascending("inicio")).stream()
+                .map(row -> new Tramo(instante(row, "inicio"), instante(row, "fin"))).toList();
     }
 
-    @Transactional(noRollbackFor = RechazoConfirmacion.class)
     public Reserva confirmar(String vecino, String clave, Peticion peticion) {
+        Object resultado = db.transaccionPista(() -> {
+            try {
+                return confirmarEnTransaccion(vecino, clave, peticion);
+            } catch (RechazoConfirmacion rechazo) {
+                return rechazo;
+            }
+        });
+        if (resultado instanceof RechazoConfirmacion rechazo) throw rechazo;
+        return (Reserva) resultado;
+    }
+
+    private Reserva confirmarEnTransaccion(String vecino, String clave, Peticion peticion) {
         var inicio = peticion.inicio();
         var solicitados = peticion.bloques();
         var posicion = peticion.posicion();
@@ -144,10 +156,9 @@ public class Reservas {
         int bloques = solicitados == null ? 1 : solicitados;
         if (!clave.matches("[!-~]{1,128}")) throw error(BAD_REQUEST, "Idempotency-Key inválida");
         if (bloques < 1 || bloques > 3) throw error(BAD_REQUEST, "Elige entre uno y tres bloques");
-        agenda.bloquearCambios();
 
         var fin = inicio.plus(Duration.ofMinutes((long) bloques * MINUTOS_POR_BLOQUE));
-        var anterior = consultar("vecino = ? AND clave = ?", vecino, clave).stream().findFirst();
+        var anterior = consultar(and(eq("vecino", vecino), eq("clave", clave))).stream().findFirst();
         if (anterior.isPresent()) {
             var guardada = anterior.get();
             boolean reintentoAnterior = solicitados == null && guardada.bloques() == null;
@@ -157,13 +168,10 @@ public class Reservas {
             return guardada;
         }
 
-        var rechazo = db.query("""
-                SELECT inicio, bloques, motivo, posicion_organizador, tipo_partido FROM confirmaciones_rechazadas WHERE vecino = ? AND clave = ?
-                """, (row, index) -> new Rechazo(instante(row, "inicio"), row.getObject("bloques", Integer.class),
-                        row.getString("motivo"), row.getObject("posicion_organizador", Integer.class),
-                        row.getString("tipo_partido")), vecino, clave).stream().findFirst();
-        if (rechazo.isPresent()) {
-            var guardado = rechazo.get();
+        var rechazo = db.uno("confirmaciones_rechazadas", and(eq("vecino", vecino), eq("clave", clave)));
+        if (rechazo != null) {
+            var guardado = new Rechazo(instante(rechazo, "inicio"), rechazo.getInteger("bloques"),
+                    rechazo.getString("motivo"), rechazo.getInteger("posicion_organizador"), rechazo.getString("tipo_partido"));
             verificarReintento(inicio.equals(guardado.inicio()) &&
                     (guardado.bloques() == null ? solicitados == null : bloques == guardado.bloques())
                     && java.util.Objects.equals(posicion, guardado.posicion())
@@ -185,12 +193,13 @@ public class Reservas {
 
         var id = UUID.randomUUID();
         var partido = posicion == null ? null : UUID.randomUUID();
-        db.update("""
-                INSERT INTO reservas (id, vecino, clave, inicio, fin, bloques, partido_publico, posicion_organizador, tipo_partido)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, id, vecino, clave, utc(inicio), utc(fin), bloques, partido, posicion, tipoPartido);
+        db.insertar("reservas", new Document("_id", id.toString()).append("vecino", vecino)
+                .append("clave", clave).append("inicio", fecha(inicio)).append("fin", fecha(fin))
+                .append("bloques", bloques).append("origen", "ONLINE")
+                .append("partido_publico", partido == null ? null : partido.toString())
+                .append("posicion_organizador", posicion).append("tipo_partido", tipoPartido));
         if (partido != null) partidos.ocupar(partido, posicion, vecino);
-        return consultar("id = ?", id).getFirst();
+        return consultar(eq("_id", id.toString())).getFirst();
     }
 
     private static void verificarReintento(boolean mismaSolicitud) {
@@ -198,50 +207,55 @@ public class Reservas {
     }
 
     private RechazoConfirmacion rechazar(String vecino, String clave, Instant inicio, int bloques, Integer posicion, String tipoPartido, String motivo) {
-        db.update("INSERT INTO confirmaciones_rechazadas (vecino, clave, inicio, motivo, bloques, posicion_organizador, tipo_partido) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                vecino, clave, utc(inicio), motivo, bloques, posicion, tipoPartido);
+        db.insertar("confirmaciones_rechazadas", new Document("vecino", vecino).append("clave", clave)
+                .append("inicio", fecha(inicio)).append("motivo", motivo).append("bloques", bloques)
+                .append("posicion_organizador", posicion).append("tipo_partido", tipoPartido));
         return new RechazoConfirmacion(motivo);
     }
 
-    List<Reserva> proximas(String vecino) {
-        return consultar(AgendaPista.DE_USUARIO + " AND inicio > ? AND motivo_cancelacion IS NULL", vecino, vecino, utc(reloj.instant()))
-                .stream().map(reserva -> reserva.paraUsuario(vecino)).toList();
+    List<Reserva> historial(String vecino) {
+        var ahora = reloj.instant();
+        return consultar(AgendaPista.deUsuario(vecino)).stream()
+                .map(reserva -> reserva.paraUsuario(vecino,
+                        reserva.motivoCancelacion() == null && reserva.inicio().isAfter(ahora)))
+                .toList();
     }
 
     List<Reserva> todas() {
-        return consultar("1 = 1");
+        return consultar(empty());
     }
 
-    @Transactional
     public void cancelar(UUID id, String vecino, String motivo) {
-        agenda.bloquearCambios();
-        var reserva = consultar("id = ?", id).stream().findFirst()
-                .orElseThrow(() -> error(NOT_FOUND, "Reserva no encontrada"));
-        if (vecino != null && !vecino.equals(reserva.vecino())) throw error(FORBIDDEN, "La reserva pertenece a otro vecino");
-        if (reserva.motivoCancelacion() != null) return;
-        if (!reserva.inicio().isAfter(reloj.instant())) throw error(CONFLICT, "La reserva ya ha comenzado");
-        if (vecino != null && !reserva.cancelable()) throw error(CONFLICT, "El plazo de cancelación ha terminado");
-        db.update("UPDATE reservas SET motivo_cancelacion = ? WHERE id = ?", motivo, id);
-        if (reserva.partido() != null) db.update("DELETE FROM plazas_partido WHERE partido = ?", reserva.partido());
+        db.transaccionPista(() -> {
+            var reserva = consultar(eq("_id", id.toString())).stream().findFirst()
+                    .orElseThrow(() -> error(NOT_FOUND, "Reserva no encontrada"));
+            if (vecino != null && !vecino.equals(reserva.vecino())) throw error(FORBIDDEN, "La reserva pertenece a otro vecino");
+            if (reserva.motivoCancelacion() != null) return null;
+            if (!reserva.inicio().isAfter(reloj.instant())) throw error(CONFLICT, "La reserva ya ha comenzado");
+            if (vecino != null && !reserva.cancelable()) throw error(CONFLICT, "El plazo de cancelación ha terminado");
+            db.guardar("reservas", eq("_id", id.toString()), combine(set("motivo_cancelacion", motivo), unset("plazas")), false);
+            return null;
+        });
     }
 
-    private List<Reserva> consultar(String filtro, Object... args) {
+    private List<Reserva> consultar(Bson filtro) {
         Instant ahora = reloj.instant();
-        return db.query("SELECT * FROM reservas WHERE " + filtro + " ORDER BY inicio", (row, index) -> {
+        return db.buscar("reservas", filtro, ascending("inicio")).stream().map(row -> {
             var inicio = instante(row, "inicio");
             var motivo = row.getString("motivo_cancelacion");
             var plazo = inicio.atZone(pista.zona()).minusHours(pista.cancelacion()).toInstant();
-            return new Reserva(row.getObject("id", UUID.class), row.getString("vecino"), inicio, instante(row, "fin"),
+            return new Reserva(UUID.fromString(row.getString("_id")), row.getString("vecino"), inicio, instante(row, "fin"),
                     motivo, motivo == null && inicio.isAfter(ahora) && !ahora.isAfter(plazo),
-                    row.getString("origen"), row.getString("gestionado_por"), row.getObject("bloques", Integer.class),
-                    row.getObject("partido_publico", UUID.class), row.getObject("posicion_organizador", Integer.class),
-                    row.getObject("partido_publico") == null ? "PRIVADA" : "ORGANIZADOR", row.getString("tipo_partido"));
-        }, args);
+                    row.getString("origen"), row.getString("gestionado_por"), row.getInteger("bloques"),
+                    row.getString("partido_publico") == null ? null : UUID.fromString(row.getString("partido_publico")), row.getInteger("posicion_organizador"),
+                    row.get("partido_publico") == null ? "PRIVADA" : "ORGANIZADOR", row.getString("tipo_partido"));
+        }).toList();
     }
 
     List<Dia> horarios() {
-        var guardados = db.query("SELECT * FROM horarios", (row, index) -> new Dia(row.getInt("dia"),
-                row.getObject("apertura", LocalTime.class), row.getObject("cierre", LocalTime.class)));
+        var guardados = db.buscar("horarios", empty(), ascending("dia")).stream()
+                .map(row -> new Dia(row.getInteger("dia"), LocalTime.parse(row.getString("apertura")),
+                        LocalTime.parse(row.getString("cierre")))).toList();
         Map<Integer, Dia> porDia = new java.util.HashMap<>();
         guardados.forEach(dia -> porDia.put(dia.dia(), dia));
         return java.util.stream.IntStream.rangeClosed(1, 7)
@@ -256,50 +270,54 @@ public class Reservas {
         return new Dia(dia, LocalTime.of(9, 0), LocalTime.of(21, 0));
     }
 
-    @Transactional
     public void cambiarHorario(Dia dia) {
-        if (dia.apertura().isAfter(dia.cierre()) || dia.apertura().getSecond() != 0 || dia.cierre().getSecond() != 0
-                || dia.apertura().getNano() != 0 || dia.cierre().getNano() != 0) {
-            throw error(BAD_REQUEST, "Introduce horas y minutos con el cierre igual o posterior a la apertura");
-        }
-        agenda.bloquearCambios();
-        for (var reserva : consultar("inicio > ? AND motivo_cancelacion IS NULL", utc(reloj.instant()))) {
-            var fecha = reserva.inicio().atZone(pista.zona()).toLocalDate();
-            if (fecha.getDayOfWeek().getValue() == dia.dia() &&
-                    !Disponibilidad.horario(fecha, dia.apertura(), dia.cierre(), pista.zona())
-                            .contiene(new Tramo(reserva.inicio(), reserva.fin()))) {
-                throw error(CONFLICT, "El horario dejaría fuera una reserva vigente");
+        db.transaccionPista(() -> {
+            if (dia.apertura().isAfter(dia.cierre()) || dia.apertura().getSecond() != 0 || dia.cierre().getSecond() != 0
+                    || dia.apertura().getNano() != 0 || dia.cierre().getNano() != 0) {
+                throw error(BAD_REQUEST, "Introduce horas y minutos con el cierre igual o posterior a la apertura");
             }
-        }
-        db.update("MERGE INTO horarios (dia, apertura, cierre) KEY (dia) VALUES (?, ?, ?)",
-                dia.dia(), dia.apertura(), dia.cierre());
+            for (var reserva : consultar(and(gt("inicio", fecha(reloj.instant())), eq("motivo_cancelacion", null)))) {
+                var fecha = reserva.inicio().atZone(pista.zona()).toLocalDate();
+                if (fecha.getDayOfWeek().getValue() == dia.dia() &&
+                        !Disponibilidad.horario(fecha, dia.apertura(), dia.cierre(), pista.zona())
+                                .contiene(new Tramo(reserva.inicio(), reserva.fin()))) {
+                    throw error(CONFLICT, "El horario dejaría fuera una reserva vigente");
+                }
+            }
+            db.guardar("horarios", eq("_id", dia.dia()), combine(set("dia", dia.dia()),
+                    set("apertura", dia.apertura().toString()), set("cierre", dia.cierre().toString())), true);
+            return null;
+        });
     }
 
     List<BloqueoGuardado> bloqueos() {
-        return db.query("SELECT * FROM bloqueos WHERE fin > ? ORDER BY inicio", (row, index) ->
-                new BloqueoGuardado(row.getObject("id", UUID.class), instante(row, "inicio"),
-                        instante(row, "fin"), row.getString("motivo")), utc(reloj.instant()));
+        return db.buscar("bloqueos", gt("fin", fecha(reloj.instant())), ascending("inicio")).stream()
+                .map(row -> new BloqueoGuardado(UUID.fromString(row.getString("_id")), instante(row, "inicio"),
+                        instante(row, "fin"), row.getString("motivo"))).toList();
     }
 
-    @Transactional
     public void bloquear(Bloqueo bloqueo) {
-        agenda.bloquearCambios();
-        if (!bloqueo.inicio().isBefore(bloqueo.fin()) || !bloqueo.fin().isAfter(reloj.instant())) {
-            throw error(BAD_REQUEST, "Introduce un intervalo válido que termine en el futuro");
-        }
-        var solapadas = consultar("inicio < ? AND fin > ? AND motivo_cancelacion IS NULL",
-                utc(bloqueo.fin()), utc(bloqueo.inicio())).stream()
-                .map(reserva -> new ReservaSolapada(reserva.id(), reserva.vecino(), reserva.inicio(), reserva.fin()))
-                .toList();
-        if (!solapadas.isEmpty()) throw new BloqueoConReservas(solapadas);
-        db.update("INSERT INTO bloqueos VALUES (?, ?, ?, ?)", UUID.randomUUID(),
-                utc(bloqueo.inicio()), utc(bloqueo.fin()), bloqueo.motivo().strip());
+        db.transaccionPista(() -> {
+            if (!bloqueo.inicio().isBefore(bloqueo.fin()) || !bloqueo.fin().isAfter(reloj.instant())) {
+                throw error(BAD_REQUEST, "Introduce un intervalo válido que termine en el futuro");
+            }
+            var solapadas = consultar(and(lt("inicio", fecha(bloqueo.fin())), gt("fin", fecha(bloqueo.inicio())),
+                    eq("motivo_cancelacion", null))).stream()
+                    .map(reserva -> new ReservaSolapada(reserva.id(), reserva.vecino(), reserva.inicio(), reserva.fin()))
+                    .toList();
+            if (!solapadas.isEmpty()) throw new BloqueoConReservas(solapadas);
+            db.insertar("bloqueos", new Document("_id", UUID.randomUUID().toString())
+                    .append("inicio", fecha(bloqueo.inicio())).append("fin", fecha(bloqueo.fin()))
+                    .append("motivo", bloqueo.motivo().strip()));
+            return null;
+        });
     }
 
-    @Transactional
     public void quitarBloqueo(UUID id) {
-        agenda.bloquearCambios();
-        db.update("DELETE FROM bloqueos WHERE id = ?", id);
+        db.transaccionPista(() -> {
+            db.borrar("bloqueos", eq("_id", id.toString()));
+            return null;
+        });
     }
 
     private void validarFecha(LocalDate fecha, Instant ahora) {
@@ -307,14 +325,6 @@ public class Reservas {
         if (fecha.isBefore(hoy) || fecha.isAfter(hoy.plusDays(pista.antelacion()))) {
             throw error(BAD_REQUEST, "Fecha fuera del periodo de reserva");
         }
-    }
-
-    private static Instant instante(ResultSet row, String columna) throws SQLException {
-        return row.getObject(columna, OffsetDateTime.class).toInstant();
-    }
-
-    private static OffsetDateTime utc(Instant instante) {
-        return instante.atOffset(ZoneOffset.UTC);
     }
 
     private static ResponseStatusException error(HttpStatus codigo, String mensaje) {
